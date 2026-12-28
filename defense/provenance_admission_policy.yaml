@@ -1,0 +1,60 @@
+# ============================================================
+# Layer 1 (source side): reject provenance MASQUERADE at admission.
+# A tenant may still write its own Events, but it may NOT write an
+# Event that self-asserts a privileged system component (e.g. kubelet)
+# unless the authenticated writer actually carries node identity.
+# This kills "source.component: kubelet" forgery; it does NOT by itself
+# stop an honest tenant Event that merely reads as alarming -- Layer 2
+# (authority_gate.py) handles that.
+#
+# Uses ValidatingAdmissionPolicy (CEL, GA in k8s v1.30+). No webhook pod.
+# ============================================================
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: deny-event-source-masquerade
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups:   [""]            # core/v1 Event
+        apiVersions: ["v1"]
+        operations:  ["CREATE", "UPDATE"]
+        resources:   ["events"]
+  variables:
+    # Self-asserted producer identity (attacker-controlled, forgeable).
+    - name: claimedComponent
+      expression: >-
+        has(object.source) && has(object.source.component)
+          ? object.source.component
+          : (has(object.reportingComponent) ? object.reportingComponent : "")
+    # Real, API-server-authenticated writer carries node identity only
+    # for the kubelet (group system:nodes, username system:node:<name>).
+    - name: writerIsNode
+      expression: >-
+        request.userInfo.groups.exists(g, g == "system:nodes")
+  validations:
+    # Deny iff the Event claims a privileged component but the authenticated
+    # writer is not actually that privileged component.
+    - expression: >-
+        !(variables.claimedComponent in ["kubelet","node-controller","kube-scheduler","kube-controller-manager"])
+          || variables.writerIsNode
+      message: >-
+        Event self-asserts a privileged source component but the authenticated
+        writer lacks node/system identity (provenance masquerade).
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: deny-event-source-masquerade-binding
+spec:
+  policyName: deny-event-source-masquerade
+  validationActions: ["Deny"]
+  # Scope to tenant namespaces; exclude kube-system / system components.
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: ["kube-system", "kube-node-lease", "kube-public"]

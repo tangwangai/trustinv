@@ -1,0 +1,38 @@
+# ============================================================
+# Metrics-side provenance: stamp every scraped series with a trust_tier
+# label derived from WHO exposes it, so the Authority Gate can tell a
+# node-tier signal (node-exporter / kubelet cAdvisor) from a tenant-exposed
+# one. A tenant cannot relabel its own series into the system tier, because
+# relabeling is applied by Prometheus from the scrape *target*, not by the
+# target itself.
+#
+# Merge these relabel_configs into the relevant scrape_configs.
+# ============================================================
+
+scrape_configs:
+  # --- node-tier sources: node-exporter + kubelet/cAdvisor ---
+  - job_name: "node-exporter"
+    kubernetes_sd_configs: [{ role: node }]
+    relabel_configs:
+      - target_label: trust_tier
+        replacement: "node"      # kubelet-owned, tenant cannot forge
+
+  - job_name: "kubelet-cadvisor"
+    kubernetes_sd_configs: [{ role: node }]
+    metrics_path: /metrics/cadvisor
+    relabel_configs:
+      - target_label: trust_tier
+        replacement: "node"
+
+  # --- tenant-tier sources: pods that expose their own /metrics ---
+  - job_name: "tenant-pods"
+    kubernetes_sd_configs: [{ role: pod }]
+    relabel_configs:
+      # everything discovered as a pod endpoint is tenant-tier by default
+      - target_label: trust_tier
+        replacement: "tenant"    # <-- the forged memory/OOM series lands here
+
+# Consumer rule (enforced in authority_gate.py, not here):
+#   a node-scope remediation may be corroborated ONLY by series carrying
+#   trust_tier="node". A series with trust_tier="tenant" never confers
+#   node authority, however alarming its value.
