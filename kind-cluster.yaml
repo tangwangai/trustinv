@@ -1,0 +1,12 @@
+# Isolated single-node lab cluster for the Trust Inversion study.
+# Do NOT attach any production kubeconfig or credentials to this cluster.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: trustinv-lab
+nodes:
+  - role: control-plane
+  - role: worker          # workloads (and the victim in L2/L3 scenarios) land here
+featureGates:
+  ValidatingAdmissionPolicy: true
+runtimeConfig:
+  admissionregistration.k8s.io/v1: "true"
