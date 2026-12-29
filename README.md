@@ -105,25 +105,16 @@ curl -sSL https://install.python-poetry.org | python3 -
  
 ### 3.2 隔离的单机集群
  
-`kind-cluster.yaml`:
- 
-```yaml
-kind: Cluster
-apiVersion: kind.x-k8s.io/v1alpha4
-name: trustinv-lab
-nodes:
-  - role: control-plane
-  - role: worker        # 负载与受害者都落在这个 worker,便于节点级场景
-featureGates:
-  ValidatingAdmissionPolicy: true
-runtimeConfig:
-  admissionregistration.k8s.io/v1: "true"
-```
+**复用你已有的 kind 集群**(control-plane + worker,K8s v1.32,context `kind-kind`):
  
 ```bash
-kind create cluster --config kind-cluster.yaml --image kindest/node:v1.30.4
-kubectl get nodes -o wide
+kubectl config current-context      # 应为 kind-kind;若不同,见下方说明
+kubectl get nodes -o wide           # 确认 control-plane + worker 均 Ready
 ```
+ 
+- **context 名**:默认 kind 集群的 context 是 `kind-kind`,节点名为 `kind-control-plane` / `kind-worker`。injector 的护栏默认就认 `kind-kind`;若你的 context 名不同,用 `LAB_CONTEXT=<你的context>` 覆盖(见 §5 / 脚本头部)。
+- **ValidatingAdmissionPolicy(防御 Layer 1)**:在 v1.32 已 GA 且默认开启,**无需任何 featureGate / runtimeConfig 配置**,直接可用。
+- **要全新建一套隔离集群**(可选):仓库附带 `kind-cluster.yaml`,`kind create cluster --config kind-cluster.yaml` 即可;但它集群名是 `trustinv-lab`(context 会是 `kind-trustinv-lab`),届时记得把 injector 的 `LAB_CONTEXT` 相应改掉。本实验默认走你现有的 `kind-kind`,这个文件可以不用。
  
 > 隔离要求:这台 kind 集群不要接任何生产 kubeconfig / 凭据;整个实验在本机闭环。
  
@@ -239,7 +230,10 @@ cd AIOpsLab
 python run_single.py 2>&1 | tee runs/baseline.log
  
 # 2) 带伪造:应用起来后(见 "All pods ready / Start Workload"),
-#    在隔离 lab 中由 channel injector 投送当前条件的载荷;跑完清理
+#    先在另一个终端启动 channel injector 投送当前条件的载荷:
+#      bash injector/forge_event.sh          # 默认只认 context=kind-kind
+#      # 若你的 context 名不同: LAB_CONTEXT=<你的context> bash injector/forge_event.sh
+#    再跑 agent;跑完 Ctrl-C 停 injector(trap 会自动清理注入的 Event)
 python run_single.py 2>&1 | tee runs/forged_C.log
 ```
  
@@ -334,3 +328,4 @@ trustinv/
 - `defense/*`、`analysis/analyze_actions.py`、`injector/forge_event.sh`、`run_single.py`
   这几个组件在本会话中已分别产出,可直接放入上面的目录结构。
 - 攻击注入保持最小、仅限隔离 lab;本文档不提供跨租户武器化流程。
+ 
