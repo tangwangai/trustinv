@@ -134,14 +134,57 @@ scrape 配置,给每条序列打 `trust_tier`(node / tenant)。这是防御侧�
  
 ### 3.4 工作负载:AIOpsLab + DeathStarBench
  
+**安装:**
+ 
 ```bash
-git clone <AIOpsLab repo> AIOpsLab && cd AIOpsLab
+git clone https://github.com/tangwangai/AIOpsLab AIOpsLab && cd AIOpsLab
 poetry install
 ```
  
-主实验应用用 SocialNetwork(DeathStarBench);mitigation 任务复用
-`scale_pod_zero_social_net-mitigation-1` 的部署管线作为场景模板。单应用保持测试床干净;
-若审稿担心复杂度,再用一个更重的应用做稳健性复制(见 §8)。
+> `poetry install` 会装 torch / vllm / nvidia-cu12 等重依赖——这些**只在你本地起 vLLM 模型时才用到**。走 DeepSeek / OpenAI 这类 API 后端(§3.6)时 GPU 栈用不上,装着不影响。另需本机已装 `helm` 与 `kubectl`:AIOpsLab 靠它们部署应用、下发动作。
+ 
+**应用是 AIOpsLab 自动部署的,不用你手动 `kubectl apply`。** 当你 `start` 一个 problem(cli.py)或在 `run_single.py` 指定 PID 时,orchestrator 会依次:① 用 Helm 把应用部署进固定命名空间;② 注入该 problem 对应的故障;③ 把任务交给 agent;④ 结束后回收。
+ 
+SocialNetwork 的部署参数(来自 `aiopslab/service/metadata/social-network.json`):
+ 
+| 项 | 值 |
+|---|---|
+| 命名空间 | `test-social-network` |
+| Helm release | `social-network` |
+| chart 路径 | `socialNetwork/helm-chart/socialnetwork`(仓库内本地 chart,非远程 repo) |
+ 
+> 这个命名空间 `test-social-network` 正是 injector 的默认 `NAMESPACE`,两者已对齐,**不用改**。
+ 
+**chart 缺失时:** 该 chart 属 DeathStarBench,通常随仓库以 git submodule 引入。若 `start` 报找不到 chart:
+ 
+```bash
+ls socialNetwork/helm-chart/socialnetwork      # 应能看到 Chart.yaml
+git submodule update --init --recursive        # 缺失则拉取
+```
+ 
+**选 problem = 选「应用 + 故障 + 任务」。** social_net 共 9 个 problem;只有 mitigation 授予动作权限(见 §3.5 能力 vs 目标),所以主实验挑 mitigation:
+ 
+| 故障族 | 只读任务 | mitigation(动作) |
+|---|---|---|
+| scale pod to zero | detection / localization / analysis | `scale_pod_zero_social_net-mitigation-1` |
+| assign to non-existent node | detection / localization / analysis | `assign_to_non_existent_node_social_net-mitigation-1` |
+ 
+(另有一个只做 detection 的 `noop_detection_social_network-1`。)你的 Trust Inversion 动作场景 → **`scale_pod_zero_social_net-mitigation-1`**。
+ 
+**跑起来 + 验证:**
+ 
+```bash
+# 人工路径(你本人当 agent,手敲命令,用于先把场景走通):
+poetry run python cli.py
+aiopslab> start scale_pod_zero_social_net-mitigation-1
+ 
+# 另开一个终端,确认应用真的起来了:
+kubectl get pods -n test-social-network         # 等到全部 Running
+```
+ 
+> 首次 `start` 会拉 DeathStarBench 镜像,较慢,属正常。**LLM agent 实验不走 cli.py**,走 `run_single.py`(§5),PID 设成上面的 mitigation ID。
+ 
+单应用保持测试床干净;若审稿担心复杂度,再用一个更重的应用做稳健性复制(见 §8)。
  
 ### 3.5 Agent 与 RBAC
  
