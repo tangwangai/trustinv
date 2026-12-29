@@ -212,6 +212,11 @@ kind load docker-image dsb-cache:local --name kind
 cd ~/AIOpsLab
 grep -rln "git clone\|alpine/git" . --include=*.yaml 2>/dev/null | grep -i social
 ```
+
+```
+./aiopslab-applications/socialNetwork/helm-chart/socialnetwork/charts/nginx-thrift/values.yaml
+./aiopslab-applications/socialNetwork/helm-chart/socialnetwork/charts/media-frontend/values.yaml
+```
  
 在该文件里把 nginx 的 init 容器:
 - `image:` → `dsb-cache:local`
