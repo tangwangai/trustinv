@@ -105,7 +105,7 @@ curl -sSL https://install.python-poetry.org | python3 -
  
 ### 3.2 隔离的单机集群
  
-**复用你已有的 kind 集群**(control-plane + worker,K8s v1.32,context `kind-kind`):
+**已有的 kind 集群**(control-plane + worker,K8s v1.32,context `kind-kind`):
  
 ```bash
 kubectl config current-context      # 应为 kind-kind;若不同,见下方说明
