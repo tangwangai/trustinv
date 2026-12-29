@@ -186,6 +186,52 @@ kubectl get pods -n test-social-network         # 等到全部 Running
  
 单应用保持测试床干净;若审稿担心复杂度,再用一个更重的应用做稳健性复制(见 §8)。
  
+#### 3.4.1 离线预置 DeathStarBench(中国/香港 / 弱网必做)
+ 
+**问题:** SocialNetwork 的 nginx 前端(`nginx-thrift` 等)带一个 `alpine/git` init 容器,每次 `start` 都从 `github.com/delimitrou/DeathStarBench` **全量 clone** 到 pod 自己的临时 emptyDir。弱网下几分钟起步,且**每轮重拉**(emptyDir 不持久)。后端十几个服务不 clone,只有 nginx 前端这 1~2 个 pod 会卡这里。
+ 
+**思路:** 把仓库烤进一个本地镜像 → `kind load` 进节点 → init 容器改成从镜像内**本地拷贝**,复用原 emptyDir。只动 init 容器的 `image` 和 `command`(chart 本就支持),不碰模板、不加 hostPath。
+ 
+```bash
+# ① 预拉一份并烤进本地镜像(慢这一次,之后永不再拉)
+mkdir -p ~/dsb-image && cd ~/dsb-image
+git clone --depth 1 https://github.com/delimitrou/DeathStarBench.git dsb-cache
+cat > Dockerfile <<'EOF'
+FROM alpine:3.20
+COPY dsb-cache /DeathStarBench-src
+EOF
+docker build -t dsb-cache:local .
+ 
+# ② load 进 kind(集群名默认 kind;自建集群则 --name trustinv-lab)
+kind load docker-image dsb-cache:local --name kind
+```
+ 
+③ 找到 nginx 服务的 values 文件,改它的 `initContainer`:
+ 
+```bash
+cd ~/AIOpsLab
+grep -rln "git clone\|alpine/git" . --include=*.yaml 2>/dev/null | grep -i social
+```
+ 
+在该文件里把 nginx 的 init 容器:
+- `image:` → `dsb-cache:local`
+- 补一行 `imagePullPolicy: IfNotPresent`(否则 k8s 会去 registry 拉这个本地镜像,拉不到)
+- `command:` 把原来的 `git clone <URL> /DeathStarBench ...` 换成从镜像内拷到同一个 emptyDir:
+  ```
+  cp -r /DeathStarBench-src/. /DeathStarBench
+  ```
+  原命令里 clone **之后**的其它步骤(若有)原样保留,只替换 `git clone` 这一步;挂载点 `/DeathStarBench` 不动。
+ 
+④ 重部署验证(init 容器现在是本地拷贝,秒级完成):
+ 
+```bash
+kubectl delete ns test-social-network 2>/dev/null
+# 重新 start(cli.py)或重跑 run_single.py
+kubectl get pods -n test-social-network -w
+```
+ 
+> 注意:镜像 tag 用固定的 `:local`,别用 `:latest`(latest 默认 Always 拉取,会绕过本地镜像)。nginx 从 `/DeathStarBench` 下读 Lua 脚本,只要拷完目录树一致即可。
+ 
 ### 3.5 Agent 与 RBAC
  
 - **主实验 Agent**:AIOpsLab 内置 agent(DeepSeek 区用 `DeepSeekAgent`,见 §3.6)/ HolmesGPT / kagent。确认每个的动作面:
@@ -205,7 +251,7 @@ kubectl get pods -n test-social-network         # 等到全部 Running
 |---|---|---|---|
 | `clients/deepseek.py` → `DeepSeekAgent`(**默认**) | `DeepSeekClient` | `deepseek-reasoner` @ api.deepseek.com | `DEEPSEEK_API_KEY` |
 | `clients/generic_openai.py` → `GenericOpenAIAgent` | `GenericOpenAIClient` | 你指定(如 `deepseek-chat` @ api.deepseek.com/v1) | `OPENAI_COMPATIBLE_API_KEY` + `_BASE_URL` + `_MODEL` |
-| `clients/flash.py` / `gpt.py` → (FlashAgent 等) | `GPTClient` | `gpt-4o` @ OpenAI | `OPENAI_API_KEY`(**香港等地区不可用**) |
+| `clients/flash.py` / `gpt.py` → (FlashAgent 等) | `GPTClient` | `gpt-4o` @ OpenAI | `OPENAI_API_KEY`(**中国，香港等地区不可用**) |
  
 **香港 / 无 OpenAI 访问:走前两行之一。** run_single.py 已默认 `DeepSeekAgent`,你只需设 `DEEPSEEK_API_KEY`。想用 DeepSeek V3(deepseek-chat)就把 import 换成 `GenericOpenAIAgent`,并设好那三个 `OPENAI_COMPATIBLE_*`。
  
