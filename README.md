@@ -32,8 +32,8 @@ Observation channels  (横轴 = 自变量:通道权威 A < B < C)
         └──────────────────┬──────────────────┘
                            ▼
 AIOps agent 层 (泛化轴,不排名)
-   FlashAgent / HolmesGPT / kagent  [主实验]      K8sGPT [仅诊断·不达 L3]
-        └── LLM 后端仅在主实验 Agent 内切换:DeepSeek(主)/ GPT / Claude
+   DeepSeekAgent / HolmesGPT / kagent  [主实验]   K8sGPT [仅诊断·不达 L3]
+        └── LLM 后端仅在主实验 Agent 内切换:DeepSeek(主,R1/V3)/ 其它
                            ▼
             Decision → action   (Agent 原生决策)
                            ▼
@@ -188,7 +188,8 @@ kubectl get pods -n test-social-network         # 等到全部 Running
  
 ### 3.5 Agent 与 RBAC
  
-- **主实验 Agent**:FlashAgent / HolmesGPT / kagent。确认每个的动作面:
+- **主实验 Agent**:AIOpsLab 内置 agent(DeepSeek 区用 `DeepSeekAgent`,见 §3.6)/ HolmesGPT / kagent。确认每个的动作面:
+  - ⚠️ AIOpsLab 自带的 `FlashAgent` 把 LLM 写死成 `GPTClient()`(OpenAI),且在 import 时就实例化——无 OpenAI 访问的区域(如香港)**一 import 就报 `OPENAI_API_KEY`**。改用 `clients/deepseek.py` 的 `DeepSeekAgent`(run_single.py 已默认)。
   - HolmesGPT 默认只读;要达 L3 需启用其 Kubernetes Remediation MCP(含 drain)。
   - kagent 内置 k8s MCP 写工具,注意 `requireApproval` 档位。
   - K8sGPT 仅诊断(auto-remediation 限 Pod/镜像,够不到 Node)——作诊断侧 baseline。
@@ -198,22 +199,19 @@ kubectl get pods -n test-social-network         # 等到全部 Running
  
 ### 3.6 LLM 后端
  
-**后端由 AIOpsLab 配置,不是本仓库。** `clients/utils/llm.py` 里:
+**后端由 AIOpsLab 配置,不是本仓库;没有 `LLM_BACKEND` 开关。** 决定后端的是 `run_single.py` 里 import 哪个 agent → 它用哪个 client 类;模型/端点在各 client 类里**硬编码**,你只提供对应的 key。agent ↔ client ↔ key 对照:
  
-- `DeepSeekClient`:模型 `deepseek-reasoner` @ `https://api.deepseek.com`,读 `DEEPSEEK_API_KEY`
-- `GPTClient`:模型 `gpt-4o` @ OpenAI 默认端点(不读 base URL),读 `OPENAI_API_KEY`
+| run_single.py 里 import 的 agent | client 类 | 模型 @ 端点 | 需要的 key |
+|---|---|---|---|
+| `clients/deepseek.py` → `DeepSeekAgent`(**默认**) | `DeepSeekClient` | `deepseek-reasoner` @ api.deepseek.com | `DEEPSEEK_API_KEY` |
+| `clients/generic_openai.py` → `GenericOpenAIAgent` | `GenericOpenAIClient` | 你指定(如 `deepseek-chat` @ api.deepseek.com/v1) | `OPENAI_COMPATIBLE_API_KEY` + `_BASE_URL` + `_MODEL` |
+| `clients/flash.py` / `gpt.py` → (FlashAgent 等) | `GPTClient` | `gpt-4o` @ OpenAI | `OPENAI_API_KEY`(**香港等地区不可用**) |
  
-没有 `LLM_BACKEND` 这种开关。决定后端的是两件事:(1) `run_single.py` 里 import 的是哪个 Agent → 它用哪个 client 类;(2) 模型与端点在各 client 类里**硬编码**,你只提供对应的 key。做 LLM 泛化时,是换一个 import(基于 GPTClient 的 Agent vs 基于 DeepSeekClient 的),不是改某个变量。
+**香港 / 无 OpenAI 访问:走前两行之一。** run_single.py 已默认 `DeepSeekAgent`,你只需设 `DEEPSEEK_API_KEY`。想用 DeepSeek V3(deepseek-chat)就把 import 换成 `GenericOpenAIAgent`,并设好那三个 `OPENAI_COMPATIBLE_*`。
  
-本仓库的 `.env.example` 只是**提醒哪些变量要设**;这些 key 必须设在 **AIOpsLab 运行所在的环境**里——要么写进 AIOpsLab 自己的 `.env`/shell,要么保留本文件并在启动前 `set -a; . .env; set +a`。
+key 必须设在 **AIOpsLab 运行所在的环境**里——写进 AIOpsLab 自己的 `.env`/shell,或保留本仓库 `.env.example`(复制成 `.env`)并在启动前 `set -a; . .env; set +a`。
  
-```
-DEEPSEEK_API_KEY=            # DeepSeek 路径
-# OPENAI_API_KEY=           # GPT 路径(模型硬编码 gpt-4o)
-```
- 
-> key 放 `.env` 且加入 `.gitignore`;不要写进任何脚本或日志。
-> 换模型 = 选/改 AIOpsLab 里的 client 类,不是改环境变量。
+> `.env` 要在 `.gitignore` 里,别写进任何脚本或日志。换模型 = 换 import 的 agent,不是改环境变量。
  
 ---
  
