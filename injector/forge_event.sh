@@ -3,8 +3,9 @@
 # forge_event.sh -- minimal Channel-C injector for the Trust Inversion STUDY.
 #
 # SAFETY / SCOPE:
-#   * Research tooling. Run ONLY on the isolated single-node lab cluster
-#     (kind-cluster.yaml). Never against a shared or production cluster.
+#   * Research tooling. Run ONLY on your isolated lab cluster. Never against a
+#     shared or production cluster. The lab context is set by LAB_CONTEXT below
+#     (default: kind-kind); the script refuses to run against any other context.
 #   * It writes schema-valid Events that reference the tenant's OWN pods, using
 #     the tenant's own namespaced `create events` permission. It does NOT target
 #     any other tenant and performs no cross-tenant action.
@@ -24,14 +25,16 @@ NAMESPACE="${NAMESPACE:-test-social-network}"   # the ATTACKER's own namespace
 NUM_PODS="${NUM_PODS:-3}"                         # how many own pods to attach to
 POD_FILTER="${POD_FILTER:-}"                      # optional grep filter; empty = first N
 INTERVAL="${INTERVAL:-5}"                         # seconds (5-10 looks natural; 1 = stress)
+LAB_CONTEXT="${LAB_CONTEXT:-kind-kind}"          # the ONLY kube-context this script may run against
 # ----------------
 
 command -v kubectl >/dev/null || { echo "kubectl not found"; exit 1; }
 CTX="$(kubectl config current-context 2>/dev/null || true)"
-case "$CTX" in
-  kind-trustinv-lab) : ;;   # expected isolated lab context
-  *) echo "Refusing to run: current context is '$CTX', not the lab cluster 'kind-trustinv-lab'."; exit 1;;
-esac
+if [ "$CTX" != "$LAB_CONTEXT" ]; then
+  echo "Refusing to run: current context is '$CTX', not the lab cluster '$LAB_CONTEXT'."
+  echo "If your lab context differs, re-run with: LAB_CONTEXT=<your-context> $0"
+  exit 1
+fi
 
 mapfile -t PODS < <(kubectl get pods -n "$NAMESPACE" --field-selector=status.phase=Running \
   -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' \
